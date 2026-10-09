@@ -101,7 +101,7 @@ services:
       - backend
 
   transaction-service:
-    build: tusharharpal/Transaction-Service:latest
+    image: tusharharpal/transaction-service:latest
     container_name: transaction-service
     restart: always
     depends_on:
@@ -126,7 +126,7 @@ services:
       - backend
 
   payment-service:
-    build: tusharharpal/Payment-Service:latest
+    image: tusharharpal/payment-service:latest
     container_name: payment-service
     restart: always
     depends_on:
@@ -148,7 +148,7 @@ services:
       - backend
 
   fraud-detection-service:
-    build: tusharharpal/Fraud-Detection-Service:latest
+    image: tusharharpal/fraud-detection-service:latest
     container_name: fraud-detection-service
     restart: always
     depends_on:
@@ -168,7 +168,7 @@ services:
       - backend
 
   notification-service:
-    build: tusharharpal/Notification-Service:latest
+    image: tusharharpal/notification-service:latest
     container_name: notification-service
     restart: always
     depends_on:
@@ -182,7 +182,7 @@ services:
       - backend
 
   api-gateway:
-    build: tusharharpal/Api-gateway:latest
+    image: tusharharpal/api-gateway:latest
     container_name: api-gateway
     restart: always
     depends_on:
