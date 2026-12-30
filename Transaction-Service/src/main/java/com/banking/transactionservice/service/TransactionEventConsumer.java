@@ -1,5 +1,6 @@
 package com.banking.transactionservice.service;
 
+import com.banking.transactionservice.client.AccountServiceClient;
 import com.banking.transactionservice.entity.Transaction;
 import com.banking.transactionservice.entity.TransactionStatus;
 import com.banking.transactionservice.repo.TransactionRepo;
@@ -20,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class TransactionEventConsumer {
 
+    private final AccountServiceClient accountServiceClient;
     private final TransactionRepo transactionRepo;
     private final TransactionService transactionService;
     private final RedisTemplate<String, String> redisTemplate;
@@ -62,14 +64,19 @@ public class TransactionEventConsumer {
             log.info("OTP generated for transaction: {}  expires in {} minutes",
                     transactionId, OTP_EXPIRY_MINUTES);
 
-            Map<String,Object> otpEvent=new HashMap<>();
-            otpEvent.put("transactionId",transactionId);
-            otpEvent.put("accountNumber",accountNumber);
-            otpEvent.put("reason",reason);
-            otpEvent.put("otp",otp);
-            otpEvent.put("amount",payload.get("amount"));
+            String email = resolveEmail(accountNumber);
 
-            kafkaTemplate.send(TRANSACTION_OTP_GENERATED_TOPIC,transactionId,otpEvent);
+            Map<String, Object> otpEvent = new HashMap<>();
+            otpEvent.put("transactionId", transactionId);
+            otpEvent.put("accountNumber", accountNumber);
+            otpEvent.put("reason", reason);
+            otpEvent.put("otp", otp);
+            otpEvent.put("amount", payload.get("amount"));
+            otpEvent.put("email", email);
+            otpEvent.put("recipientEmail", email);
+
+            kafkaTemplate.send(TRANSACTION_OTP_GENERATED_TOPIC, transactionId, otpEvent);
+            log.info("Published transaction.otp.generated emailPresent={}", email != null);
         }catch (Exception e){
             log.error("Error handling verification required: {}",e.getMessage());
         }
@@ -84,5 +91,20 @@ public class TransactionEventConsumer {
         } catch (Exception e) {
             log.error("error processing fraud check result : {} ",e.getMessage());
         }
+    }
+
+    private String resolveEmail(String accountNumber) {
+        try {
+            if (accountNumber == null || accountNumber.isBlank()) {
+                return null;
+            }
+            Map<String, Object> account = accountServiceClient.getAccount(accountNumber);
+            if (account != null && account.get("email") != null) {
+                return account.get("email").toString();
+            }
+        } catch (Exception e) {
+            log.warn("Could not resolve email for account {}: {}", accountNumber, e.getMessage());
+        }
+        return null;
     }
 }

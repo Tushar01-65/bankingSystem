@@ -24,7 +24,7 @@ public class Payment {
     @Column(nullable = false)
     private String razorpayOrderId;
 
-    @Column(nullable = false)
+    @Column(nullable = true)
     private String razorpayPaymentId;
 
     @Column(nullable = false)

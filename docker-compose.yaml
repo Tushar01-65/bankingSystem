@@ -81,6 +81,9 @@ services:
   # ==========================
 
   account-service:
+    build:
+      context: ./Account-Service
+      dockerfile: Dockerfile
     image: tusharharpal/account-service:latest
     container_name: account-service
     restart: always
@@ -101,6 +104,9 @@ services:
       - backend
 
   transaction-service:
+    build:
+      context: ./Transaction-Service
+      dockerfile: Dockerfile
     image: tusharharpal/transaction-service:latest
     container_name: transaction-service
     restart: always
@@ -126,6 +132,9 @@ services:
       - backend
 
   payment-service:
+    build:
+      context: ./Payment-Service
+      dockerfile: Dockerfile
     image: tusharharpal/payment-service:latest
     container_name: payment-service
     restart: always
@@ -148,6 +157,9 @@ services:
       - backend
 
   fraud-detection-service:
+    build:
+      context: ./Fraud-Detection-Service
+      dockerfile: Dockerfile
     image: tusharharpal/fraud-detection-service:latest
     container_name: fraud-detection-service
     restart: always
@@ -168,20 +180,32 @@ services:
       - backend
 
   notification-service:
+    build:
+      context: ./Notification-Service
+      dockerfile: Dockerfile
     image: tusharharpal/notification-service:latest
     container_name: notification-service
+
     restart: always
     depends_on:
       kafka:
         condition: service_healthy
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_FROM: ${MAIL_FROM}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
     ports:
       - "8085:8085"
     networks:
       - backend
 
   api-gateway:
+    build:
+      context: ./Api-gateway
+      dockerfile: Dockerfile
     image: tusharharpal/api-gateway:latest
     container_name: api-gateway
     restart: always

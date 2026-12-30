@@ -132,25 +132,31 @@ public class TransactionService {
                 " SAGA Compensation executed , amount refunded at "+ LocalDateTime.now());
         transactionRepo.save(transaction);
 
-        Map<String,Object> refundEvent=new HashMap<>();
-        refundEvent.put("transactionId",transaction.getId());
-        refundEvent.put("senderAccountNumber",transaction.getSenderAccountNumber());
-        refundEvent.put("amount",transaction.getAmount());
-        refundEvent.put("reason",reason);
+        Map<String, Object> refundEvent = new HashMap<>();
+        refundEvent.put("transactionId", transaction.getId());
+        refundEvent.put("senderAccountNumber", transaction.getSenderAccountNumber());
+        refundEvent.put("amount", transaction.getAmount());
+        refundEvent.put("reason", reason);
 
-        kafkaTemplate.send(TRANSACTION_REFUNDED_TOPIC,transaction.getId(), refundEvent);
+        String email = resolveEmail(transaction.getSenderAccountNumber());
+        refundEvent.put("email", email);
+        refundEvent.put("senderEmail", email);
+
+        kafkaTemplate.send(TRANSACTION_REFUNDED_TOPIC, transaction.getId(), refundEvent);
 
         log.info(" SAGA Compensation completed - {} refunded to {} ",
                 transaction.getAmount(),transaction.getSenderAccountNumber());
     }
 
     private void blockAccountAndCompensate(Transaction transaction, String reason) {
-        Map<String ,Object> fraudEvent=new HashMap<>();
-        fraudEvent.put("transactionId",transaction.getId());
-        fraudEvent.put("senderAccountNumber",transaction.getSenderAccountNumber());
-        fraudEvent.put("reason",reason);
+        Map<String, Object> fraudEvent = new HashMap<>();
+        fraudEvent.put("transactionId", transaction.getId());
+        fraudEvent.put("accountNumber", transaction.getSenderAccountNumber());   // required by Account + Notification
+        fraudEvent.put("senderAccountNumber", transaction.getSenderAccountNumber());
+        fraudEvent.put("reason", reason);
+        fraudEvent.put("email", resolveEmail(transaction.getSenderAccountNumber()));
 
-        kafkaTemplate.send(FRAUD_DETECTED_TOPIC,transaction.getSenderAccountNumber(),fraudEvent);
+        kafkaTemplate.send(FRAUD_DETECTED_TOPIC, transaction.getSenderAccountNumber(), fraudEvent);
         log.warn("fraud.detected published - account : {}  will be blocked - kindly contact to the bank",
                 transaction.getSenderAccountNumber());
 
@@ -158,22 +164,27 @@ public class TransactionService {
     }
 
     private void completeTransaction(Transaction transaction) {
-            transaction.setStatus(TransactionStatus.COMPLETED);
-            transaction.setCompletedAt(LocalDateTime.now());
-            transactionRepo.save(transaction);
+        transaction.setStatus(TransactionStatus.COMPLETED);
+        transaction.setCompletedAt(LocalDateTime.now());
+        transactionRepo.save(transaction);
 
-        TransactionCompletedEvent completedEvent=new TransactionCompletedEvent(
-                transaction.getId(),
-                transaction.getSenderAccountNumber(),
-                transaction.getReceiverAccountNumber(),
-                transaction.getAmount(),
-                transaction.getDescription()
-        );
+        String senderEmail = resolveEmail(transaction.getSenderAccountNumber());
+        String receiverEmail = resolveEmail(transaction.getReceiverAccountNumber());
 
-        kafkaTemplate.send(TRANSACTION_COMPLETED_TOPIC,transaction.getId(), completedEvent);
+        Map<String, Object> completedEvent = new HashMap<>();
+        completedEvent.put("transactionId", transaction.getId());
+        completedEvent.put("senderAccountNumber", transaction.getSenderAccountNumber());
+        completedEvent.put("receiverAccountNumber", transaction.getReceiverAccountNumber());
+        completedEvent.put("amount", transaction.getAmount());
+        completedEvent.put("description", transaction.getDescription());
+        completedEvent.put("senderEmail", senderEmail);
+        completedEvent.put("receiverEmail", receiverEmail);
+        completedEvent.put("email", senderEmail);
 
-        log.info(" SAGA COMPLETE - Transaction: {} complete",
-                transaction.getId());
+        kafkaTemplate.send(TRANSACTION_COMPLETED_TOPIC, transaction.getId(), completedEvent);
+
+        log.info("SAGA COMPLETE - Transaction: {} complete (senderEmail present={})",
+                transaction.getId(), senderEmail != null);
     }
 
 
@@ -208,5 +219,21 @@ public class TransactionService {
         }
 
         completeTransaction(transaction);
+    }
+
+    /** Fetch account holder's email from Account-Service for Kafka payloads. */
+    private String resolveEmail(String accountNumber) {
+        try {
+            if (accountNumber == null || accountNumber.isBlank()) {
+                return null;
+            }
+            Map<String, Object> account = accountServiceClient.getAccount(accountNumber);
+            if (account != null && account.get("email") != null) {
+                return account.get("email").toString();
+            }
+        } catch (Exception e) {
+            log.warn("Could not resolve email for account {}: {}", accountNumber, e.getMessage());
+        }
+        return null;
     }
 }

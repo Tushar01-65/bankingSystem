@@ -1,5 +1,6 @@
 package com.banking.paymentservice.service;
 
+import com.banking.paymentservice.client.AccountServiceClient;
 import com.banking.paymentservice.dto.CreatePaymentRequest;
 import com.banking.paymentservice.dto.PaymentResponse;
 import com.banking.paymentservice.entity.Payment;
@@ -43,6 +44,7 @@ public class PaymentService {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final PaymentRepo paymentRepo;
     private final KafkaTemplate<String,Object> kafkaTemplate;
+    private final AccountServiceClient accountServiceClient;
 
     private static String PAYMENT_COMPLETED_TOPIC="payment.completed";
     private static String PAYMENT_FAILED_TOPIC="payment.failed";
@@ -126,58 +128,50 @@ public class PaymentService {
 
     private void handlePaymentFailure(Map<String, Object> payload) {
         try {
-            Map<String, Object> paymentData=extractPaymentData(payload);
-            String orderId=(String) paymentData.get("orderId");
+            Map<String, Object> paymentData = extractPaymentData(payload);
+            String orderId = (String) paymentData.get("order_id");
 
-            Payment payment=paymentRepo.findByRazorpayOrderId(orderId)
-                    .orElseThrow(()-> new RuntimeException(
-                            "Payment not found for order :"+ orderId
+            Payment payment = paymentRepo.findByRazorpayOrderId(orderId)
+                    .orElseThrow(() -> new RuntimeException(
+                            "Payment not found for order :" + orderId
                     ));
+
             payment.setStatus(PaymentStatus.FAILED);
             payment.setFailureReason("payment failed via Razorpay");
             paymentRepo.save(payment);
 
-            Map<String,Object> event=new HashMap<>();
-            event.put("paymentId",payment.getId());
-            event.put("accountNumber",payment.getAccountNumber());
-            event.put("amount",payment.getAmount());
-            event.put("Reason","payment failed via Razorpay");
+            Map<String, Object> extra = new HashMap<>();
+            extra.put("Reason", "payment failed via Razorpay");
 
-            kafkaTemplate.send(PAYMENT_FAILED_TOPIC,payment.getId(),event);
-            log.warn("Payment failed : {}",payment.getId());
-
-
-        }catch (Exception e){
-            log.error("Error handling payment failure : {}",e.getMessage());
+            publishPaymentEvent(PAYMENT_FAILED_TOPIC, payment, extra);
+            log.warn("Payment failed : {}", payment.getId());
+        } catch (Exception e) {
+            log.error("Error handling payment failure : {}", e.getMessage());
         }
     }
 
     private void handlePaymentSuccess(Map<String, Object> payload) {
         try {
-            Map<String, Object> paymentData=extractPaymentData(payload);
-            String orderId=(String) paymentData.get("orderId");
-            String paymentId=(String) paymentData.get("paymentId");
+            Map<String, Object> paymentData = extractPaymentData(payload);
+            String orderId = (String) paymentData.get("order_id");
+            String paymentId = (String) paymentData.get("id");
 
-            Payment payment=paymentRepo.findByRazorpayOrderId(orderId)
-                    .orElseThrow(()-> new RuntimeException(
-                            "Payment not found for order :"+ orderId
+            Payment payment = paymentRepo.findByRazorpayOrderId(orderId)
+                    .orElseThrow(() -> new RuntimeException(
+                            "Payment not found for order :" + orderId
                     ));
 
             payment.setRazorpayPaymentId(paymentId);
             payment.setStatus(PaymentStatus.COMPLETED);
             paymentRepo.save(payment);
 
+            Map<String, Object> extra = new HashMap<>();
+            extra.put("razorpayPaymentId", paymentId);
 
-            Map<String,Object> event=new HashMap<>();
-            event.put("paymentId",payment.getId());
-            event.put("accountNumber",payment.getAccountNumber());
-            event.put("amount",payment.getAmount());
-            event.put("razorpayPaymentId",paymentId);
-
-            kafkaTemplate.send(PAYMENT_COMPLETED_TOPIC,payment.getId(),event);
-            log.info("Payment completed successfully : {}",payment.getId());
-        }catch (Exception e){
-            log.error("Error handling payment success : {} ",e.getMessage());
+            publishPaymentEvent(PAYMENT_COMPLETED_TOPIC, payment, extra);
+            log.info("Payment completed successfully : {}", payment.getId());
+        } catch (Exception e) {
+            log.error("Error handling payment success : {}", e.getMessage());
         }
     }
 
@@ -186,5 +180,39 @@ public class PaymentService {
         Map<String,Object> entity=(Map<String, Object>) payload.get("payload");
         Map<String,Object> paymentWrapper=(Map<String, Object>) entity.get("payment");
         return (Map<String, Object>) paymentWrapper.get("entity");
+    }
+
+    private String resolveEmail(String accountNumber) {
+        try {
+            if (accountNumber == null || accountNumber.isBlank()) {
+                return null;
+            }
+            Map<String, Object> account = accountServiceClient.getAccount(accountNumber);
+            if (account != null && account.get("email") != null) {
+                return account.get("email").toString();
+            }
+        } catch (Exception e) {
+            log.warn("Could not resolve email for account {}: {}", accountNumber, e.getMessage());
+        }
+        return null;
+    }
+
+    private void publishPaymentEvent(String topic, Payment payment, Map<String, Object> extraFields) {
+        String email = resolveEmail(payment.getAccountNumber());
+
+        Map<String, Object> event = new HashMap<>();
+        event.put("paymentId", payment.getId());
+        event.put("accountNumber", payment.getAccountNumber());
+        event.put("amount", payment.getAmount());
+        event.put("email", email);
+        event.put("recipientEmail", email);
+
+        if (extraFields != null) {
+            event.putAll(extraFields);
+        }
+
+        kafkaTemplate.send(topic, payment.getId(), event);
+        log.info("Published {} for paymentId={} emailPresent={}",
+                topic, payment.getId(), email != null);
     }
 }
